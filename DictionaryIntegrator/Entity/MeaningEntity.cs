@@ -15,7 +15,10 @@ namespace DictionaryIntegrator.Entity
         }
         public MeaningEntity(MeaningEntity meaningEntity)
         {
-            this.Word = meaningEntity.Word;
+            Pronunciations = meaningEntity.Pronunciations;
+            Artwork = meaningEntity.Artwork;
+            AttachedPng = meaningEntity.AttachedPng;
+            Context = meaningEntity.Context; SourceTag = meaningEntity.SourceTag; this.Word = meaningEntity.Word;
             this.Meaning = meaningEntity.Meaning;
             this.Translation = meaningEntity.Translation;
             this.PartOfSpeech = meaningEntity.PartOfSpeech;
@@ -28,14 +31,25 @@ namespace DictionaryIntegrator.Entity
                 this.Examples.Add(example);
             }
         }
+        public string Context { get; set; } = ""; public string? SourceTag { get; set; }
         public string Word { get; set; }
-        public string Meaning { get; set; }
-        public string Translation { get; set; }
+        public string Meaning { get; set; } = "";
+        public string Translation { get; set; } = "";
         public string PartOfSpeech { get; set; }
-        public string UsAudioUrl { get; set; }
-        public string Pronunciation { get; set; }
-        public string PictureURL { get; set; }
+        public MediaAsset? Artwork { get; init; }
+        public byte[]? AttachedPng { get; set; }
+        public IReadOnlyList<MediaAsset> Pronunciations { get; init; } = Array.Empty<MediaAsset>();
+        public string UsAudioUrl { get; set; } = "";
+        public string Pronunciation { get; set; } = "";
+        public string PictureURL { get; set; } = "";
         public List<string> Examples { get; set; }
+        public void SetExamples(IEnumerable<string> dictionaryExamples, string subtitle)
+        {
+            Examples = dictionaryExamples.Where(x => !string.IsNullOrWhiteSpace(x) && x != subtitle)
+                .Distinct(StringComparer.Ordinal).ToList();
+            if (!string.IsNullOrWhiteSpace(subtitle)) Examples.Add(subtitle);
+        }
+
         public override string ToString()
         {
             var stringBuilder = new StringBuilder();
@@ -58,6 +72,11 @@ namespace DictionaryIntegrator.Entity
             {
                 stringBuilder.AppendLine(this.PictureURL);
             }
+            if (Context.Length > 0 || SourceTag != null)
+            {
+                stringBuilder.AppendLine("## Context");
+                stringBuilder.AppendLine(Context);
+            }
             stringBuilder.AppendLine("## Collocation");
             stringBuilder.AppendLine("-");
             stringBuilder.AppendLine("### Synonym");
@@ -74,3 +93,4 @@ namespace DictionaryIntegrator.Entity
         }
     }
 }
+

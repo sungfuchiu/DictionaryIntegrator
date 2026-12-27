@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+﻿using System.Text.RegularExpressions;
 using DictionaryIntegrator.Utility;
 using DictionaryIntegrator.Notion;
 using DictionaryIntegrator.Client;
@@ -16,9 +16,9 @@ namespace DictionaryIntegrator
 {
     public partial class MainForm : Form
     {
-        string subtitlesFileName = @"temp_subtitles.txt";
-        string tagFileName = @"tag.txt";
-        string savedSubtitles;
+        string subtitlesFileName = Path.Combine(AppContext.BaseDirectory,"temp_subtitles.txt");
+        string tagFileName = Path.Combine(AppContext.BaseDirectory,"tag.txt");
+        string savedSubtitles = "";
         string suffix = string.Empty;
         string tag = string.Empty;
         string tempExample = string.Empty;
@@ -26,31 +26,19 @@ namespace DictionaryIntegrator
         int subtitlesPreviousHighlightLength = 0;
         int searchResultPreviousHighlightStart = 0;
         int searchResultPreviousHighlightLength = 0;
-        private int startLineIndex = -1;
-        private int endLineIndex = -1;
-        string newWordMeaning = string.Empty;
-        string newWordExamples = string.Empty;
-        private Dictionary<string, string> pageIdTitlePair = new Dictionary<string, string>();
         NotionClient notionClient;
-        CambridgeClient fetcher;
+        string subtitleExample = "";
         Dictionary<string, List<MeaningEntity>> contentCategorizedByPartOfSpeech = new();
         Dictionary<PictureBox, int> pictureBoxOffCounters = new();
         Dictionary<int, MeaningEntity> meaningDictionary = new();
-        string cambridgeUrl = "https://dictionary.cambridge.org/dictionary/english/";
         string cambridgeChineseUrl = "https://dictionary.cambridge.org/dictionary/english-chinese-traditional/";
         enum pictureBoxToggle { On, Off };
         public MainForm()
         {
-            fetcher = new CambridgeClient();
-            InitializeComponent();
+            InitializeComponent(); ShowDictionarySetting();
             readData();
             notionWordsLoadingPic.Hide();
             notionBlockLoadingPic.Hide();
-            if(Properties.Settings.Default.ApiKey == null || Properties.Settings.Default.DatabaseId == null)
-            {
-                SettingForm settingForm = new SettingForm();
-                settingForm.ShowDialog();
-            }
             notionClient = new NotionClient();
         }
 
@@ -76,41 +64,130 @@ namespace DictionaryIntegrator
             }
         }
 
-        private async void btnSearch_Click(object sender, EventArgs e)
+        private int version;
+        private RelationWindow? relations;
+
+        private void ToggleRelations()
         {
-            System.Windows.Forms.Button clickedButton = sender as System.Windows.Forms.Button;
-            if (clickedButton != null)
+            if (relations is { IsDisposed: false }) { relations.Close(); return; }
+            var area = Screen.FromControl(this).WorkingArea;
+            var width = Math.Min(area.Width, 345 * DeviceDpi / 96);
+            var height = Math.Min(area.Height, Height);
+            int x = Right + width <= area.Right ? Right :
+                Left - width >= area.Left ? Left - width : area.Right - width;
+            relations = new RelationWindow(notionClient) {
+                Bounds = new Rectangle(x, Math.Clamp(Top, area.Top, area.Bottom - height), width, height)
+            };
+            relations.Show(this);
+            relations.Follow(lbxNotionWords.SelectedItem as NotionClient.PageChoice);
+        }
+
+        private void FollowRelations()
+        {
+            if (relations is { IsDisposed: false })
+                relations.Follow(lbxNotionWords.SelectedItem as NotionClient.PageChoice);
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape && replyTimer != null)
+            {
+                StopReplyListener();
+                Text = "已暫停自動接收，可用 Import AI 或 F7 重新複製提問";
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.V) && draft != null && !writing)
             {
                 try
                 {
-                    clickedButton.Enabled = false;
-                    LoadingPictureToggleSetting(notionWordsLoadingPic, lbxNotionWords, pictureBoxToggle.On);
-                    string englishWord = tbxWord.Text;
-                    this.contentCategorizedByPartOfSpeech = await fetcher.FetchData(englishWord, new List<string>() { cambridgeChineseUrl, cambridgeUrl });
-                    //foreach (var keyValuePair in await fetcher.FetchData(englishWord, cambridgeUrl))
-                    //{
-                    //    this.contentCategorizedByPartOfSpeech.TryAdd(keyValuePair.Key, "");
-                    //    this.contentCategorizedByPartOfSpeech[keyValuePair.Key] += keyValuePair.Value;
-                    //}
-                    cbxPartOfSpeech.DataSource = new BindingSource(contentCategorizedByPartOfSpeech?.Keys.ToList(), null);
-                    clickedButton.Enabled = true;
-                    lbxNotionWords.DataSource = await notionClient.FetchPages(tbxWord.Text, pageIdTitlePair);
+                    if (Clipboard.ContainsImage() && !Clipboard.ContainsText())
+                    {
+                        PastePicture();
+                        return true;
+                    }
                 }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Error: {ex.Message}");
-                }
-                finally
-                {
-                    clickedButton.Enabled = true;
-                    LoadingPictureToggleSetting(notionWordsLoadingPic, lbxNotionWords, pictureBoxToggle.Off);
-                }
+                catch (System.Runtime.InteropServices.ExternalException) { }
+            }
+            if (keyData == Keys.F5) { if ((msg.LParam.ToInt64() & (1L << 30)) == 0) Analyze(); return true; }
+            if (keyData == Keys.F7) { OpenInbox(); return true; }
+            if (keyData == Keys.F6) { ToggleRelations(); return true; }
+            if (keyData == Keys.F3) { mwPlay.PerformClick(); return true; }
+            if (keyData == Keys.F4) { notePlay.PerformClick(); return true; }
+            if (keyData == Keys.F2)
+            {
+                if (!openingChat && !writing && (msg.LParam.ToInt64() & (1L << 30)) == 0)
+                    AskChat();
+                return true;
+            }
+            if (keyData != (Keys.Shift | Keys.F2)) return base.ProcessCmdKey(ref msg, keyData);
+            try
+            {
+                var term = Uri.EscapeDataString(tbxWord.Text.Trim().ToLowerInvariant().Replace(" ", "-"));
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(cambridgeChineseUrl + term) { UseShellExecute = true });
+            }
+            catch (Exception ex) { MessageBox.Show(ex.Message); }
+            return true;
+        }
+
+        private async Task LookupNotes(string word, int id)
+        {
+            if (!notionClient.Ready)
+            {
+                lbxNotionWords.DataSource = new[] { "請至設定確認 Notion 金鑰和資料庫" };
+                return;
+            }
+            try
+            {
+                var pages = await notionClient.FetchPages(word);
+                if(id != version) return;
+                lbxNotionWords.DataSource = pages.Count == 0 ? new[] { "沒有符合的筆記" } : pages;
+            }
+            catch(Exception ex)
+            {
+                if(id == version) lbxNotionWords.DataSource = new[] { "Notion: " + ex.Message };
             }
         }
 
+        private void ShowDictionarySetting()
+        {
+            Text = (string.IsNullOrEmpty(Properties.Settings.Default.LearnerSecret)
+                ? "Free Dictionary API" : "Merriam-Webster Learner’s（待查詢）") + "  |  F2 ChatGPT  |  Shift+F2 Cambridge 繁中網頁";
+        }
+
+        private async void btnSearch_Click(object sender, EventArgs e)
+        {
+            var word = tbxWord.Text.Trim();
+            if(word.Length == 0) return;
+            pageVersion++;
+            notionBlockLoadingPic.Hide();
+            var id = ++version;
+            queriedWord = word;
+            loadedPage = null;
+            SetPageMedia(Array.Empty<MediaAsset>());
+            SetSounds(mwVariants, mwPlay, Array.Empty<MediaAsset>());
+            ShowAttachment(null);
+            var request = ++dictionaryRequest;
+            contentCategorizedByPartOfSpeech.Clear();
+            var sentence = subtitleExample;
+            lbxNotionWords.DataSource = null;
+            ClearNotes();
+            cbxPartOfSpeech.DataSource = null;
+            lbxMeaning.DataSource = null;
+            meaningDictionary.Clear();
+            rtbxSearchResult.Text = "查詢中…";
+            _ = LookupNotes(word,id);
+            Text = "查詢中…";
+            var (items, title, message) = await DictionaryLookup.Lookup(word, sentence);
+            if (id != version || IsDisposed) return;
+            if (request != dictionaryRequest) return;
+            Text = title;
+            if(items.Count == 0) { rtbxSearchResult.Text = message; return; }
+            contentCategorizedByPartOfSpeech = items.GroupBy(x=>x.PartOfSpeech).ToDictionary(g=>g.Key,g=>g.ToList());
+            cbxPartOfSpeech.DataSource = contentCategorizedByPartOfSpeech.Keys.ToList();
+        }
         private void btnCopy_Click(object sender, EventArgs e)
         {
-            Clipboard.SetText(fetcher.SubtitleExample);
+            if (!string.IsNullOrWhiteSpace(subtitleExample)) Clipboard.SetText(subtitleExample);
         }
 
         private void rtbxSubtitles_Leave(object sender, EventArgs e)
@@ -119,7 +196,8 @@ namespace DictionaryIntegrator
             {
                 try
                 {
-                    rtbxSubtitles.Text = StripExtraNewLine(rtbxSubtitles.Text);
+                    if (rtbxSubtitles.SelectionLength == 0)
+                        rtbxSubtitles.Text = StripExtraNewLine(rtbxSubtitles.Text);
                     File.WriteAllText(subtitlesFileName, rtbxSubtitles.Text);
                     savedSubtitles = rtbxSubtitles.Text;
                 }
@@ -137,6 +215,14 @@ namespace DictionaryIntegrator
 
         private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
         {
+            if (writing && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                MessageBox.Show("正在寫入 Notion，請稍後再關閉。");
+                return;
+            }
+            version++;
+            pageVersion++;
             int scrollPos = NativeMethods.GetScrollPos(rtbxSubtitles.Handle, NativeMethods.SB_VERT);
             Properties.Settings.Default.ScoreBarLocationY = scrollPos;
             Properties.Settings.Default.Save();
@@ -150,20 +236,143 @@ namespace DictionaryIntegrator
             rtbxSubtitles.ScrollToCaret();
         }
 
-        private async void btnInsert_Click(object sender, EventArgs e)
+        private string queriedWord = "";
+        private string? loadedPage;
+        private int pageVersion;
+        private bool writing;
+
+        private async void btnInsert_Click(object sender, EventArgs e) => await SaveNote(SaveKind.Page);
+        private async void btnInsertMeaning_Click(object sender, EventArgs e) => await SaveNote(SaveKind.Meaning);
+        private async void btnInsertSentence_Click(object sender, EventArgs e) => await SaveNote(SaveKind.Sentence);
+        private enum SaveKind { Page, Meaning, Sentence }
+
+        private async Task SaveNote(SaveKind kind)
         {
+            if (writing) return;
+            if (!notionClient.Ready) { MessageBox.Show("請先設定 Notion。"); return; }
+            var word = tbxWord.Text.Trim();
+            if (word.Length == 0 || word != queriedWord) { MessageBox.Show("請先查詢目前的詞。"); return; }
+            var page = loadedPage;
+            var view = pageVersion;
+            var notes = rawNotes;
+            var chosen = Row?.Sense;
+            string? block = manual.Checked ? Row?.Block?.Id : null;
+            if (kind != SaveKind.Page && (page == null || manual.Checked && block == null))
+            {
+                MessageBox.Show("請先選取 Notion 詞條，手動模式下請指定插入行。");
+                return;
+            }
+            MeaningEntity? original = null;
+            MeaningEntity? meaning = null;
+            if (kind != SaveKind.Sentence)
+            {
+                if (lbxMeaning.SelectedValue is not int key || !meaningDictionary.TryGetValue(key, out var selected))
+                {
+                    MessageBox.Show("請先選取詞義。");
+                    return;
+                }
+                original = selected;
+                meaning = Snapshot(selected);
+            }
+            var sentence = string.IsNullOrWhiteSpace(rtbxSearchResult.SelectedText)
+                ? subtitleExample : rtbxSearchResult.SelectedText;
+            if (kind == SaveKind.Sentence && string.IsNullOrWhiteSpace(sentence))
+            {
+                MessageBox.Show("請先選取例句。");
+                return;
+            }
+            if (kind != SaveKind.Page)
+            {
+                if (!manual.Checked)
+                    block = kind == SaveKind.Meaning
+                        ? NoteSense.MeaningAfter(senses, meaning!.PartOfSpeech)
+                        : chosen?.SentenceAfter;
+                if (block == null)
+                {
+                    MessageBox.Show(kind == SaveKind.Sentence && chosen == null
+                        ? "請先點選要加入例句的詞義，不必展開。"
+                        : "無法確認詞性或詞義邊界。請勾選「手動逐行」，選取要插入的位置。");
+                    return;
+                }
+                if (kind == SaveKind.Sentence)
+                {
+                    var lines = NoteSense.Lines(sentence);
+                    if (lines.Length == 0) { MessageBox.Show("沒有可加入的例句。"); return; }
+                    if (chosen != null && chosen.Duplicate(lines) &&
+                        MessageBox.Show("這個詞義已有相同例句，仍要再加入嗎？", "例句重複",
+                            MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
+                            != DialogResult.Yes) return;
+                }
+            }
+            var sourceDraft = draft;
+            var currentTag = meaning?.SourceTag ?? tag;
+            var saved = false;
+            var id = version;
+            var client = notionClient;
+            writing = true;
+            btnInsertPage.Enabled = btnInsertMeaning.Enabled = btnInsertSentence.Enabled = insertImage.Enabled = btnSetting.Enabled = false;
             try
             {
-                btnInsertPage.Enabled = false;
-                SafeExecuteAsync(async () => await notionClient.InsertPageAsync(tbxWord.Text, meaningDictionary[Int32.Parse(lbxMeaning.SelectedValue.ToString())], tag));
+                if (kind == SaveKind.Page)
+                {
+                    var newPage = await client.InsertPageAsync(word, meaning!, currentTag);
+                    saved = true;
+                    if (id == version && view == pageVersion && newPage != null && !IsDisposed)
+                    {
+                        var pages = lbxNotionWords.Items.OfType<NotionClient.PageChoice>().ToList();
+                        var added = new NotionClient.PageChoice(newPage, word, word + "  ·  新增");
+                        pages.Insert(0, added);
+                        lbxNotionWords.DataSource = pages;
+                        lbxNotionWords.SelectedItem = added;
+                    }
+                }
+                else
+                {
+                    var latest = new List<NoteBlock>();
+                    try { await client.FetchPageById(page!, raw: latest); }
+                    catch (Exception) { MessageBox.Show("無法核對 Notion 頁面，尚未寫入。請確認連線。"); return; }
+                    if (id != version || view != pageVersion || IsDisposed) return;
+                    if (!notes.SequenceEqual(latest))
+                    {
+                        await ReloadNotes(page!, view, null, null);
+                        MessageBox.Show("Notion 內容已變動，尚未寫入。請重新確認位置。");
+                        return;
+                    }
+                    var inserted = kind == SaveKind.Meaning
+                        ? await client.InsertMeaningBlock(meaning!, page!, block!)
+                        : await client.InsertSentenceBlock(word, sentence, page!, block!);
+                    saved = true;
+                    try { await client.EditProperties(page!, currentTag); }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show("內容已存，屬性更新失敗，請勿重複新增。\n" + ex.Message);
+                    }
+                    if (id == version && view == pageVersion && !IsDisposed)
+                        await ReloadNotes(page!, view, inserted, block);
+                }
+                if (id == version) Text = $"{word} 已存入 Notion  |  F2 ChatGPT  |  Shift+F2 Cambridge 繁中網頁";
             }
-            catch (HttpRequestException ex)
+            catch (NotionClient.UploadFailure ex) { MessageBox.Show(ex.Message); }
+            catch (Exception ex)
             {
-                MessageBox.Show($"Request exception: {ex.Message}");
+                MessageBox.Show(word + (saved ? " 內容已存，但刷新失敗。請按刷新，勿重複新增。"
+                    : " 無法確認寫入結果，重試前請先核對 Notion。") + Environment.NewLine + ex.Message);
             }
             finally
             {
-                btnInsertPage.Enabled = true;
+                if (saved && original != null && !IsDisposed)
+                {
+                    foreach (var request in requests.Where(r => r.Items.Contains(original))) request.Saved.Add(original);
+                    UpdateInbox();
+                }
+                if (saved && meaning?.AttachedPng != null && sourceDraft != null &&
+                    sourceDraft.AttachedPng == meaning.AttachedPng)
+                {
+                    sourceDraft.AttachedPng = null;
+                    if (sourceDraft == draft) ShowAttachment(draft);
+                }
+                writing = false;
+                btnInsertPage.Enabled = btnInsertMeaning.Enabled = btnInsertSentence.Enabled = insertImage.Enabled = btnSetting.Enabled = true;
             }
         }
 
@@ -183,19 +392,15 @@ namespace DictionaryIntegrator
 
         private void setSuffix()
         {
-            if (string.IsNullOrEmpty(tbxTag.Text))
-            {
-                return;
-            }
-            suffix = $"[{tbxTag.Text}]";
+            suffix = string.IsNullOrWhiteSpace(tbxTag.Text) ? "" : $"[{tbxTag.Text.Trim()}]";
         }
-        private string ConvertToNotionFormat(string input)
+        private string ConvertToNotionFormat(string input, bool copy = true)
         {
             List<string> sentences = input.Split("\r\n".ToCharArray()).ToList();
             List<string> resultSentences = new List<string>();
             foreach (string sentence in sentences)
             {
-                if (!String.IsNullOrWhiteSpace(sentence) && !char.IsDigit(sentence[0]) && sentence[0] != '=')
+                if (!String.IsNullOrWhiteSpace(sentence) && !Regex.IsMatch(sentence, @"^\s*(\d+\s*$|\d+:\d+:\d+.*-->)") && sentence[0] != '=')
                 {
                     string newSentence;
                     newSentence = sentence.Replace("<i>", "");
@@ -203,10 +408,12 @@ namespace DictionaryIntegrator
                     resultSentences.Add(newSentence);
                 }
             }
-            string result = resultSentences.Aggregate((cur, next) => $"{cur} {next}");
+            if (resultSentences.Count == 0) return selectedSentence = "";
+            string result = string.Join(" ", resultSentences);
+            selectedSentence = result;
             result += suffix;
 
-            Clipboard.SetText(result);
+            if (copy) Clipboard.SetText(result);
             return result;
         }
 
@@ -231,63 +438,55 @@ namespace DictionaryIntegrator
             }
         }
 
-        //private void ConvertSearchResultToNotionFormat(string input)
-        //{
-        //    int start = PartOfSpeech.FindPosition(input);
-        //    start = start > 0 ? start : 0;
-        //    int end = input.IndexOf("## Collocation");
-        //    if (end > 0)
-        //    {
-        //        if (end > start)
-        //        {
-        //            newWordMeaning = input.Substring(start, end - start);
-        //        }
-        //        else
-        //        {
-        //            newWordMeaning = input.Substring(end, start - end);
-        //        }
-        //    }
-        //    string exampleTitle = "## example sentences";
-        //    start = input.IndexOf(exampleTitle) + exampleTitle.Length;
-        //    end = input.IndexOf("---");
-        //    if (end > start)
-        //    {
-        //        newWordExamples = input.Substring(start, end - start);
-        //    }
-        //    else
-        //    {
-        //        newWordExamples = input;
-        //    }
-        //}
-
         private async void lbxNotionWords_SelectedIndexChanged(object sender, EventArgs e)
         {
+            FollowRelations();
+            var request = ++pageVersion;
+            loadedPage = null;
+            SetPageMedia(Array.Empty<MediaAsset>());
+            ClearNotes();
+            lbxNotionBlocks.Enabled = false;
+            notionBlockLoadingPic.Hide();
+            if (lbxNotionWords.SelectedItem is not NotionClient.PageChoice choice) return;
+            var page = choice.Id;
+            notionBlockLoadingPic.Show();
             try
             {
-                notionBlockLoadingPic.Show();
-                lbxNotionBlocks.Enabled = false;
-                if (pageIdTitlePair.ContainsKey(lbxNotionWords.SelectedItem.ToString()))
-                {
-                    string pageId = pageIdTitlePair[lbxNotionWords.SelectedItem.ToString()];
-                    var keyValuePairs = await notionClient.FetchPageById(pageId);
-                    lbxNotionBlocks.DataSource = new BindingSource(await notionClient.FetchPageById(pageId), null);
-                    lbxNotionBlocks.DisplayMember = "Value";
-                    lbxNotionBlocks.ValueMember = "Key";
-                }
-                else
-                {
-                    lbxNotionBlocks.DataSource = null;
-                }
+                await ReloadNotes(page, request, null, null);
             }
-            catch (HttpRequestException ex)
+            catch (Exception ex)
             {
-                MessageBox.Show($"Request exception: {ex.Message}");
+                if (request == pageVersion) MessageBox.Show("Notion: " + ex.Message);
             }
             finally
             {
-                lbxNotionBlocks.Enabled = true;
-                notionBlockLoadingPic.Hide();
+                if (request == pageVersion) notionBlockLoadingPic.Hide();
             }
+        }
+
+        private async Task ReloadNotes(string page, int request, string? inserted, string? after)
+        {
+            var media = new List<MediaAsset>();
+            var data = new List<NoteBlock>();
+            await notionClient.FetchPageById(page, media, raw: data);
+            if (request != pageVersion || IsDisposed) return;
+            if (after != null && inserted == null)
+            {
+                int anchor = data.FindIndex(b => b.Id == after);
+                if (anchor >= 0 && anchor + 1 < data.Count &&
+                    !rawNotes.Any(b => b.Id == data[anchor+1].Id)) inserted = data[anchor+1].Id;
+            }
+            SetPageMedia(media, inserted);
+            rawNotes = data;
+            senses = NoteSense.Parse(data, (lbxNotionWords.SelectedItem as NotionClient.PageChoice)?.Name ?? "");
+            expanded.IntersectWith(senses.Select(s => s.Id));
+            loadedPage = page;
+            lbxNotionBlocks.Enabled = data.Count > 0;
+            highlighted = inserted;
+            var added = senses.FirstOrDefault(s => s.Blocks.Any(b => b.Id == inserted));
+            if (added != null) expanded.Add(added.Id);
+            RenderRows(added?.Id, inserted);
+            if (added == null) LocatePart();
         }
 
         private void btnSelect_Click(object sender, EventArgs e)
@@ -295,20 +494,15 @@ namespace DictionaryIntegrator
             if (rtbxSubtitles.SelectionLength > 0)
             {
                 int selectionStart = rtbxSubtitles.SelectionStart;
-                int selectionEnd = selectionStart + rtbxSubtitles.SelectionLength;
-                int lineStartIndex = rtbxSubtitles.GetFirstCharIndexOfCurrentLine();
-                int lastLineStartIndex = rtbxSubtitles.GetFirstCharIndexFromLine(rtbxSubtitles.GetLineFromCharIndex(selectionEnd) + 1);
-                if (lastLineStartIndex == selectionEnd && lastLineStartIndex != 0)
-                {
-                    lastLineStartIndex = rtbxSubtitles.GetFirstCharIndexFromLine(rtbxSubtitles.GetLineFromCharIndex(selectionEnd) - 1);
-                }
-                int lastLineLength = (lastLineStartIndex == rtbxSubtitles.TextLength)
-                    ? rtbxSubtitles.Lines[rtbxSubtitles.GetLineFromCharIndex(lastLineStartIndex)].Length : 0;
-                rtbxSubtitles.Select(lineStartIndex, (lastLineStartIndex - lineStartIndex) + lastLineLength);
-
-
+                int selectionEnd = selectionStart + rtbxSubtitles.SelectionLength - 1;
+                int lineStartIndex = rtbxSubtitles.GetFirstCharIndexFromLine(
+                    rtbxSubtitles.GetLineFromCharIndex(selectionStart));
+                int nextLine = rtbxSubtitles.GetFirstCharIndexFromLine(
+                    rtbxSubtitles.GetLineFromCharIndex(selectionEnd) + 1);
+                if (nextLine < 0) nextLine = rtbxSubtitles.TextLength;
+                rtbxSubtitles.Select(lineStartIndex, nextLine - lineStartIndex);
                 int highlightLength = rtbxSubtitles.SelectionLength;
-                if (subtitlesPreviousHighlightStart != 0 && subtitlesPreviousHighlightLength != 0)
+                if (subtitlesPreviousHighlightLength > 0)
                 {
                     rtbxSubtitles.SelectionStart = subtitlesPreviousHighlightStart;
                     rtbxSubtitles.SelectionLength = subtitlesPreviousHighlightLength;
@@ -319,9 +513,8 @@ namespace DictionaryIntegrator
                 rtbxSubtitles.SelectionStart = subtitlesPreviousHighlightStart;
                 rtbxSubtitles.SelectionLength = subtitlesPreviousHighlightLength;
                 rtbxSubtitles.SelectionBackColor = Color.Yellow;
-                fetcher.SubtitleExample = ConvertToNotionFormat(rtbxSubtitles.SelectedText);
+                subtitleExample = ConvertToNotionFormat(rtbxSubtitles.SelectedText);
                 rtbxSubtitles.SelectionLength = 0;
-                newWordExamples = string.Empty;
             }
         }
 
@@ -337,60 +530,11 @@ namespace DictionaryIntegrator
             }
         }
 
-        private void btnInsertMeaning_Click(object sender, EventArgs e)
-        {
-            string pageId = pageIdTitlePair[lbxNotionWords.SelectedItem.ToString()];
-            string blockId = lbxNotionBlocks.SelectedValue.ToString();
-            try
-            {
-                btnInsertMeaning.Enabled = false;
-                SafeExecuteAsync(async () => await notionClient.InsertMeaningBlock(meaningDictionary[Int32.Parse(lbxMeaning.SelectedValue.ToString())], pageId, blockId));
-                SafeExecuteAsync(async () => await notionClient.EditProperties(pageId, tag));
-            }
-            catch (HttpRequestException httpEx)
-            {
-                MessageBox.Show($"HTTP request exception: {httpEx.Message}");
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Request exception: {ex.Message}");
-            }
-            finally
-            {
-                btnInsertMeaning.Enabled = true;
-            }
-        }
-
-        private async void btnInsertSentence_Click(object sender, EventArgs e)
-        {
-            string pageId = pageIdTitlePair[lbxNotionWords.SelectedItem.ToString()];
-            string blockId = lbxNotionBlocks.SelectedValue.ToString();
-
-            try
-            {
-                btnInsertSentence.Enabled = false;
-                SafeExecuteAsync(async () =>
-                            await notionClient.InsertSentenceBlock(
-                                                tbxWord.Text,
-                                                string.IsNullOrEmpty(rtbxSearchResult.SelectedText) ? fetcher.SubtitleExample : rtbxSearchResult.SelectedText,
-                                                pageId,
-                                                blockId));
-                SafeExecuteAsync(async () => await notionClient.EditProperties(pageId, tag));
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Request exception: {ex.Message}");
-            }
-            finally
-            {
-                btnInsertSentence.Enabled = true;
-            }
-        }
-
         private void cbxPartOfSpeech_SelectedIndexChanged(object sender, EventArgs e)
         {
-            //lbxMeaning.DataSource = new BindingSource(contentCategorizedByPartOfSpeech[cbxPartOfSpeech.SelectedItem.ToString()], null);
-            meaningDictionary = contentCategorizedByPartOfSpeech[cbxPartOfSpeech.SelectedItem.ToString()].ToDictionary(obj => obj.GetHashCode(), obj => obj);
+            if (cbxPartOfSpeech.SelectedItem is not string pos ||
+                !contentCategorizedByPartOfSpeech.TryGetValue(pos, out var senses)) return;
+            meaningDictionary = senses.Select((item, i) => (item, i)).ToDictionary(x => x.i, x => x.item);
             lbxMeaning.DisplayMember = "Value";
             lbxMeaning.ValueMember = "Key";
             lbxMeaning.DataSource = new BindingSource(meaningDictionary, null);
@@ -459,42 +603,6 @@ namespace DictionaryIntegrator
             }
         }
 
-        private void lbxNotionBlocks_DrawItem(object sender, DrawItemEventArgs e)
-        {
-            if (e.Index >= 0)
-            {
-                var item = lbxNotionBlocks.Items[e.Index];
-                PropertyInfo propInfo = item.GetType().GetProperty(lbxNotionBlocks.DisplayMember);
-                string text = propInfo?.GetValue(item, null)?.ToString() ?? string.Empty;
-                e.DrawBackground();
-                e.DrawFocusRectangle();
-                e.Graphics.DrawString(text, e.Font, new SolidBrush(e.ForeColor), e.Bounds);
-            }
-        }
-
-        private void lbxNotionBlocks_MeasureItem(object sender, MeasureItemEventArgs e)
-        {
-            if (e.Index >= 0)
-            {
-                var item = lbxNotionBlocks.Items[e.Index];
-                PropertyInfo propInfo = item.GetType().GetProperty(lbxNotionBlocks.DisplayMember);
-                string text = propInfo?.GetValue(item, null)?.ToString() ?? string.Empty;
-                SizeF size = e.Graphics.MeasureString(text, lbxNotionBlocks.Font, lbxNotionBlocks.Width);
-                e.ItemHeight = (int)size.Height;
-            }
-        }
-        private async void SafeExecuteAsync(Func<Task> asyncOperation)
-        {
-            try
-            {
-                await asyncOperation().ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Error: {ex.Message}");
-            }
-        }
-
         private void btnSwitch_Click(object sender, EventArgs e)
         {
             // Assuming panelToToggle is the panel you want to show/hide
@@ -506,27 +614,35 @@ namespace DictionaryIntegrator
                 // Expand the form to its original size when the panel is shown
                 this.Width += pnlSubtitles.Width;
                 btnSwitch.Text = ">";
-                suffix = string.Empty;
+                setSuffix();
                 tag = tbxTag.Text;
                 savedSubtitles = rtbxSubtitles.Text;
-                fetcher.SubtitleExample = tempExample;
+                subtitleExample = tempExample;
             }
             else
             {
                 // Shrink the form when the panel is hidden
                 this.Width -= pnlSubtitles.Width;
                 btnSwitch.Text = "<";
-                setSuffix();
+                suffix = string.Empty;
                 tag = string.Empty;
                 savedSubtitles = string.Empty;
-                tempExample = fetcher.SubtitleExample;
-                fetcher.SubtitleExample = string.Empty;
+                tempExample = subtitleExample;
+                subtitleExample = string.Empty;
             }
         }
 
         private void lbxMeaning_SelectedIndexChanged(object sender, EventArgs e)
         {
-            rtbxSearchResult.Text = meaningDictionary[Int32.Parse(lbxMeaning.SelectedValue.ToString())].ToString();
+            if (lbxMeaning.SelectedValue is int key && meaningDictionary.TryGetValue(key, out var selectedMeaning))
+            {
+                SetSounds(mwVariants, mwPlay, selectedMeaning.Pronunciations);
+                ShowAttachment(selectedMeaning);
+                if (locate.Checked && !manual.Checked) lbxNotionBlocks.ClearSelected();
+                LocatePart();
+                rtbxSearchResult.Text = selectedMeaning.ToString();
+                rtbxSearchResult.Modified = false;
+            }
         }
 
         private void lbxMeaning_MeasureItem(object sender, MeasureItemEventArgs e)
@@ -534,7 +650,7 @@ namespace DictionaryIntegrator
             if (e.Index >= 0)
             {
                 var item = lbxMeaning.Items[e.Index];
-                PropertyInfo propInfo = item.GetType().GetProperty(lbxMeaning.DisplayMember);
+                PropertyInfo? propInfo = item.GetType().GetProperty(lbxMeaning.DisplayMember);
                 string text = propInfo?.GetValue(item, null)?.ToString() ?? string.Empty;
                 SizeF size = e.Graphics.MeasureString(text, lbxMeaning.Font, lbxMeaning.Width);
                 e.ItemHeight = (int)size.Height;
@@ -546,53 +662,42 @@ namespace DictionaryIntegrator
             if (e.Index >= 0)
             {
                 var item = lbxMeaning.Items[e.Index];
-                PropertyInfo propInfo = item.GetType().GetProperty(lbxMeaning.DisplayMember);
+                PropertyInfo? propInfo = item.GetType().GetProperty(lbxMeaning.DisplayMember);
                 string text = propInfo?.GetValue(item, null)?.ToString() ?? string.Empty;
                 e.DrawBackground();
                 e.DrawFocusRectangle();
-                e.Graphics.DrawString(text, e.Font, new SolidBrush(e.ForeColor), e.Bounds);
+                using var brush = new SolidBrush(e.ForeColor);
+            e.Graphics.DrawString(text, e.Font ?? Font, brush, e.Bounds);
             }
         }
 
         private void rtbxSearchResult_Leave(object sender, EventArgs e)
         {
-            int meaningStart = PartOfSpeech.FindPosition(rtbxSearchResult.Text);
-            meaningStart = meaningStart > 0 ? meaningStart : 0;
-            int meaningEnd = rtbxSearchResult.Text.IndexOf("## Collocation");
-            if (meaningEnd > 0)
+            if (!rtbxSearchResult.Modified || lbxMeaning.SelectedValue is not int key ||
+                !meaningDictionary.TryGetValue(key, out var item)) return;
+
+            // Preserve metadata and translation instead of folding the entire header into the definition.
+            var lines = rtbxSearchResult.Lines;
+            int end = Array.IndexOf(lines, "## Collocation");
+            int contextStart = Array.IndexOf(lines, "## Context");
+            if (contextStart >= 0 && contextStart < end)
             {
-                if (meaningEnd > meaningStart)
-                {
-                    newWordMeaning = rtbxSearchResult.Text.Substring(meaningStart, meaningEnd - meaningStart);
-                }
-                else
-                {
-                    newWordMeaning = rtbxSearchResult.Text.Substring(meaningEnd, meaningStart - meaningEnd);
-                }
-                if (!string.IsNullOrEmpty(newWordMeaning) && newWordMeaning != meaningDictionary[Int32.Parse(lbxMeaning.SelectedValue.ToString())].Meaning)
-                {
-                    meaningDictionary[Int32.Parse(lbxMeaning.SelectedValue.ToString())].Meaning = newWordMeaning;
-                }
-                string exampleTitle = "## example sentences";
-                int exampleStart = rtbxSearchResult.Text.IndexOf(exampleTitle) + exampleTitle.Length;
-                int exampleEnd = rtbxSearchResult.Text.IndexOf("---");
-                if (exampleStart > 0 && exampleEnd > 0)
-                {
-                    newWordExamples = rtbxSearchResult.Text.Substring(exampleStart, exampleEnd - exampleStart);
-                    var examples = newWordExamples.Split('\n').ToList();
-                    if (examples.Any())
-                    {
-                        foreach (var example in examples)
-                        {
-                            var trimmedExample = example.Trim('-').Trim();
-                            if (!string.IsNullOrEmpty(example) && !meaningDictionary[Int32.Parse(lbxMeaning.SelectedValue.ToString())].Examples.Contains(trimmedExample))
-                            {
-                                meaningDictionary[Int32.Parse(lbxMeaning.SelectedValue.ToString())].Examples.Insert(0, trimmedExample);
-                            }
-                        }
-                    }
-                }
+                item.Context = string.Join(Environment.NewLine, lines[(contextStart + 1)..end]).Trim();
+                end = contextStart;
             }
+            if (item.SourceTag != null && item.Translation.Length > 0 && end > 3)
+                item.Translation = lines[end - 1].Trim();
+            int start = 2 + (string.IsNullOrEmpty(item.Pronunciation) ? 0 : 1)
+                + (string.IsNullOrEmpty(item.UsAudioUrl) ? 0 : 1);
+            end -= (string.IsNullOrEmpty(item.PictureURL) ? 0 : 1)
+                + (string.IsNullOrEmpty(item.Translation) ? 0 : 1);
+            if (end > start) item.Meaning = string.Join(Environment.NewLine, lines[start..end]).Trim();
+            int examples = Array.IndexOf(lines, "## example sentences");
+            int last = Array.LastIndexOf(lines, "---");
+            if (examples >= 0 && last > examples)
+                item.Examples = lines[(examples + 1)..last].Select(line => line.TrimStart('-').Trim())
+                    .Where(line => line.Length > 0).Distinct().ToList();
+            rtbxSearchResult.Modified = false;
         }
 
         private void tbxFindInSubtitles_KeyDown(object sender, KeyEventArgs e)
@@ -608,8 +713,19 @@ namespace DictionaryIntegrator
         {
             //Open another window to set the settings
             SettingForm settingForm = new SettingForm();
-            settingForm.ShowDialog();
-            notionClient = new NotionClient();
+            if (settingForm.ShowDialog() != DialogResult.OK) return;
+            version++;
+            pageVersion++;
+            queriedWord = "";
+            loadedPage = null;
+            SetPageMedia(Array.Empty<MediaAsset>());
+            lbxNotionWords.DataSource = null;
+            ClearNotes();
+            relations?.Close();
+            ShowDictionarySetting(); notionClient = new NotionClient();
         }
     }
 }
+
+
+

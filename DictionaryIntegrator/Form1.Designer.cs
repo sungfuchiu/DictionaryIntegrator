@@ -183,6 +183,14 @@
             // 
             // pnlSearch
             // 
+            customMeaning = new Button { Name = "customMeaning", Text = "Custom Meaning", Location = new Point(484, 8), Size = new Size(108, 37) };
+            copyPrompt = new Button { Name = "copyPrompt", Text = "Copy AI Prompt", Location = new Point(595, 8), Size = new Size(96, 37) };
+            importAI = new Button { Name = "importAI", Text = "Import AI", Location = new Point(694, 8), Size = new Size(68, 37) };
+            foreach (var button in new[] { customMeaning, copyPrompt, importAI })
+            {
+                button.Click += CustomAction;
+                pnlSearch.Controls.Add(button);
+            }
             pnlSearch.Controls.Add(btnSetting);
             pnlSearch.Controls.Add(lbxMeaning);
             pnlSearch.Controls.Add(btnInsertPage);
@@ -217,10 +225,16 @@
             // 
             // rtbxSubtitles
             // 
-            rtbxSubtitles.Location = new Point(17, 94);
+            var analyze = new Button { Text = "F5  分析整段字幕", Name = "analyzeSelection" };
+            analyze.SetBounds(17, 91, 163, 32);
+            aiResults.SetBounds(185, 91, 170, 32);
+            analyze.Click += (_, _) => Analyze();
+            aiResults.Click += (_, _) => OpenInbox();
+            pnlSubtitles.Controls.AddRange(new Control[] { analyze, aiResults });
+            rtbxSubtitles.Location = new Point(17, 130);
             rtbxSubtitles.Margin = new Padding(2);
             rtbxSubtitles.Name = "rtbxSubtitles";
-            rtbxSubtitles.Size = new Size(338, 453);
+            rtbxSubtitles.Size = new Size(338, 417);
             rtbxSubtitles.TabIndex = 5;
             rtbxSubtitles.Text = "";
             rtbxSubtitles.Leave += rtbxSubtitles_Leave;
@@ -352,6 +366,9 @@
             Load += MainForm_Load;
             ((System.ComponentModel.ISupportInitialize)notionWordsLoadingPic).EndInit();
             ((System.ComponentModel.ISupportInitialize)notionBlockLoadingPic).EndInit();
+            SetupMedia();
+            SetupAttachments();
+            SetupSenses();
             pnlSearch.ResumeLayout(false);
             pnlSearch.PerformLayout();
             pnlSubtitles.ResumeLayout(false);
@@ -384,6 +401,6 @@
         private Panel pnlSubtitles;
         private Button btnSwitch;
         private ListBox lbxMeaning;
-        private Button btnSetting;
+        private Button customMeaning, copyPrompt, importAI; private Button btnSetting;
     }
 }

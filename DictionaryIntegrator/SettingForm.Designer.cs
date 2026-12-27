@@ -43,11 +43,12 @@
             lblAPIKey.Name = "lblAPIKey";
             lblAPIKey.Size = new Size(50, 15);
             lblAPIKey.TabIndex = 0;
-            lblAPIKey.Text = "API Key:";
+            lblAPIKey.Text = "Notion API Key";
             // 
             // tbxAPIKey
             // 
-            tbxAPIKey.Location = new Point(68, 17);
+            tbxAPIKey.UseSystemPasswordChar = true;
+            tbxAPIKey.Location = new Point(184, 17);
             tbxAPIKey.Name = "tbxAPIKey";
             tbxAPIKey.Size = new Size(262, 23);
             tbxAPIKey.TabIndex = 1;
@@ -63,24 +64,25 @@
             // 
             // tbxDatabaseID
             // 
-            tbxDatabaseID.Location = new Point(90, 58);
+            lblDatabaseID.Text = "Notion Database ID";
+            tbxDatabaseID.Location = new Point(184, 58);
             tbxDatabaseID.Name = "tbxDatabaseID";
-            tbxDatabaseID.Size = new Size(240, 23);
+            tbxDatabaseID.Size = new Size(262, 23);
             tbxDatabaseID.TabIndex = 3;
             // 
             // btnConfirm
             // 
-            btnConfirm.Location = new Point(209, 106);
+            btnConfirm.Location = new Point(371, 171);
             btnConfirm.Name = "btnConfirm";
             btnConfirm.Size = new Size(75, 23);
-            btnConfirm.TabIndex = 4;
+            btnConfirm.TabIndex = 6;
             btnConfirm.Text = "Confirm";
             btnConfirm.UseVisualStyleBackColor = true;
             btnConfirm.Click += btnConfirm_Click;
             // 
             // btnCancel
             // 
-            btnCancel.Location = new Point(52, 106);
+            btnCancel.Location = new Point(286, 171);
             btnCancel.Name = "btnCancel";
             btnCancel.Size = new Size(75, 23);
             btnCancel.TabIndex = 5;
@@ -92,7 +94,16 @@
             // 
             AutoScaleDimensions = new SizeF(7F, 15F);
             AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(342, 150);
+            ClientSize = new Size(464, 211);
+            tbxLearner = new TextBox { Name = "tbxLearner", Location = new Point(184, 99),
+                Size = new Size(262, 23), TabIndex = 4, UseSystemPasswordChar = true };
+            Controls.Add(tbxLearner);
+            Controls.Add(new Label { AutoSize = true, Location = new Point(12, 102), Text = "Merriam-Webster API Key" });
+            Controls.Add(new Label { AutoSize = true, Location = new Point(12, 135),
+                Text = "Learner’s Dictionary 專用。留空時使用 Free Dictionary。" });
+            AcceptButton = btnConfirm;
+            CancelButton = btnCancel;
+            StartPosition = FormStartPosition.CenterParent;
             Controls.Add(btnCancel);
             Controls.Add(btnConfirm);
             Controls.Add(tbxDatabaseID);
@@ -100,7 +111,7 @@
             Controls.Add(tbxAPIKey);
             Controls.Add(lblAPIKey);
             Name = "SettingForm";
-            Text = "SettingForm";
+            Text = "Settings";
             ResumeLayout(false);
             PerformLayout();
         }
@@ -108,6 +119,7 @@
         #endregion
 
         private Label lblAPIKey;
+        private TextBox tbxLearner;
         private TextBox tbxAPIKey;
         private Label lblDatabaseID;
         private TextBox tbxDatabaseID;
